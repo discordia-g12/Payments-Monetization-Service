@@ -23,7 +23,7 @@ services:
     ports:
       - "8003:8000" # el mismo puerto que publica en producción
     # Solo en local: recarga al editar (la imagen de producción corre sin --reload). Migra antes, como la imagen
-    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
     environment:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@payments_db:5432/${POSTGRES_DB:-payments_db}
     depends_on:
