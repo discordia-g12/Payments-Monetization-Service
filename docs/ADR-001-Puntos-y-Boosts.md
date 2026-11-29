@@ -210,12 +210,17 @@ los clientes lo tienen sin llamar a Payments.
 
 | Nivel | Beneficio | Dónde se aplica |
 |---|---|---|
-| 1 | +20 slots de emojis personalizados | Server-Roles, cuando existan los emojis del servidor |
-| 1 | Ícono de servidor animado | Server-Roles: aceptar GIF y WebP animado en el ícono |
-| 2 | Banner de servidor | Server-Roles: `PUT /servers/{id}/banner` exige nivel 2 |
-| 2 | Adjuntos de hasta 25 MB para todos | Chat-Engine. Con Premium personal (50 MB) se usa el mayor de los dos |
-| 3 | URL de invitación propia (vanity URL) | Server-Roles |
-| 3 | Insignia "Servidor Boosteado" | Clientes, a partir del nivel que devuelve Server-Roles |
+| 1 | +20 slots de emojis personalizados | **Pendiente:** los emojis del servidor todavía no tienen backend |
+| 1 | Ícono de servidor animado | Server-Roles: con nivel 1, `PUT /servers/{id}/icon` acepta GIF y WebP animado y guarda un WebP animado de 256 px (hasta 120 cuadros). Sin el nivel, GIF se rechaza y de un WebP animado queda el primer cuadro |
+| 2 | Banner de servidor | Server-Roles: `PUT /servers/{id}/banner` exige nivel 2 (`403` con `type` `.../boost-level-required`). Quitarlo se puede siempre |
+| 2 | Adjuntos de hasta 25 MB para todos | Chat-Engine: lee `boost_level` en `/internal/channels/{id}/access` (la consulta que ya hace en cada subida). Los DMs siguen en 10 MB. **Pendiente:** con Premium personal (50 MB), el mayor de los dos |
+| 3 | URL de invitación propia (vanity URL) | Server-Roles: `PUT` / `DELETE /servers/{id}/vanity-invite` (`{code}`, 3 a 16 caracteres `a-z0-9-`); se une con el mismo `POST /invites/{code}/join`. Se devuelve como `vanity_invite_code` |
+| 3 | Insignia "Servidor Boosteado" | Clientes, a partir del `boost_level` que devuelve Server-Roles con cada servidor |
+
+**Cómo le llega el nivel a Server-Roles:** el contenedor `server-roles-payments-consumer` consume
+`server.boost_level_changed` (cola durable `server_roles_payments_events`, con DLQ), guarda `boost_level` en el
+servidor y avisa con `server.updated`, así los clientes vuelven a pedir el servidor por el mecanismo que ya
+existe. Es idempotente y tolera desorden: ignora un evento con `occurred_at` anterior al último aplicado.
 
 **Si el servidor baja de nivel**, lo que ya está no se borra (el banner subido, los emojis de más), pero deja
 de poder cambiarse o agregarse hasta volver al nivel. La vanity URL sí se libera, para que no quede tomada por
@@ -310,4 +315,5 @@ Los errores son `application/problem+json` con un `code` estable (`payment_decli
 | Ver nivel y beneficios | Hecho (`tests/test_boost_benefits.py`) |
 | Publicador del outbox (§2.8) | Hecho, contenedor `payments-outbox-worker` (`tests/test_outbox.py`); compose de despliegue y `deploy-service.sh` actualizados |
 | Regla de red infra → edge:8002 (§2.9) | Escrita en `infra/terraform/security.tf` y `SERVER_ROLES_URL` en el compose de despliegue (orquestador); falta el `terraform apply` |
-| Aplicar beneficios en Server-Roles, Chat y clientes (§2.10) | Pendiente |
+| Aplicar beneficios en Server-Roles y Chat (§2.10) | Hecho: ícono animado, banner, invitación propia, adjuntos de 25 MB. Pendiente: emojis (sin backend), Premium en el límite de adjuntos |
+| Beneficios en los clientes (insignia, Mejoras en ajustes, errores de nivel) | Pendiente |
