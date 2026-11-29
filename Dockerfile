@@ -25,7 +25,7 @@ RUN pip install --no-cache-dir -r requirements-dev.txt
 ENV RUFF_CACHE_DIR=/tmp/ruff-cache
 COPY . /app/
 # Sigue como root: el repo montado es del usuario de la máquina, y los tests escriben (.pytest_cache)
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
 
 
 FROM base AS runtime
@@ -38,4 +38,4 @@ USER appuser
 EXPOSE 8000
 # Migra antes de arrancar, como Auth y Server-Roles: con una migración rota el contenedor no queda healthy
 # y el deploy vuelve solo al tag anterior
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
