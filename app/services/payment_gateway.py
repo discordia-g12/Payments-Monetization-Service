@@ -1,8 +1,9 @@
 """
 Pasarela de pago (ADR-004). El servicio cobra a través de `PaymentGateway`; hoy la única implementación es
-la simulada. Una real (Mercado Pago, Stripe) es otra clase con los mismos tres métodos.
+la simulada. Una real (Mercado Pago, Stripe) es otra clase con los mismos métodos.
 
-Nunca se guarda ni se loguea el número de tarjeta: entra a charge() y se descarta.
+Nunca se guarda ni se loguea el número de tarjeta: entra a tokenize() y se descarta. Lo que se guarda y se
+cobra es el token (`payment_method`), que es lo que permite renovar Premium sin volver a pedir la tarjeta.
 """
 
 import uuid
@@ -38,7 +39,13 @@ class PaymentGatewayError(Exception):
 
 
 class PaymentGateway(Protocol):
-    async def charge(self, *, amount_cents: int, currency: str, card_number: str, idempotency_key: str) -> ChargeResult:
+    async def tokenize(self, card_number: str) -> str:
+        """Guarda la tarjeta en la pasarela y devuelve su token. Lanza PaymentGatewayError si no pudo."""
+        ...
+
+    async def charge(
+        self, *, amount_cents: int, currency: str, payment_method: str, idempotency_key: str
+    ) -> ChargeResult:
         """
         Cobra. `idempotency_key` es el id del pago: la pasarela no cobra dos veces con la misma clave
         (devuelve el resultado del primer intento).
@@ -69,9 +76,12 @@ def _result(row: SimulatedCharge) -> ChargeResult:
 class SimulatedPaymentGateway:
     """
     Pasarela simulada: aprueba solo la tarjeta 4242 4242 4242 4242 y rechaza todo lo demás (nunca aprueba por
-    defecto). Guarda sus cobros en `simulated_charges`, en transacciones propias (como si fuera la base de la
-    pasarela): sobreviven a un reinicio, así la conciliación los encuentra. Si la base falla, lanza
-    PaymentGatewayError, igual que una pasarela que no responde.
+    defecto). El token lleva el resultado de la tarjeta de prueba (`pm_sim_<resultado>_<azar>`), nunca sus
+    dígitos: no hace falta guardarlo y sirve después de un reinicio.
+
+    Guarda sus cobros en `simulated_charges`, en transacciones propias (como si fuera la base de la pasarela):
+    sobreviven a un reinicio, así la conciliación los encuentra. Si la base falla, lanza PaymentGatewayError,
+    igual que una pasarela que no responde.
 
     `sessions` se llama en cada operación: el servicio arranca aunque todavía no haya DATABASE_URL.
     """
@@ -79,14 +89,23 @@ class SimulatedPaymentGateway:
     def __init__(self, sessions: Callable[[], async_sessionmaker[AsyncSession]]) -> None:
         self._sessions = sessions
 
-    async def charge(self, *, amount_cents: int, currency: str, card_number: str, idempotency_key: str) -> ChargeResult:
+    async def tokenize(self, card_number: str) -> str:
+        digits = "".join(ch for ch in card_number if ch.isdigit())
+        outcome = "approved" if digits == APPROVED_CARD else DECLINED_CARDS.get(digits, "card_declined")
+        return f"pm_sim_{outcome}_{uuid.uuid4().hex}"
+
+    async def charge(
+        self, *, amount_cents: int, currency: str, payment_method: str, idempotency_key: str
+    ) -> ChargeResult:
         if amount_cents <= 0:
             raise ValueError("amount_cents tiene que ser positivo")
-        digits = "".join(ch for ch in card_number if ch.isdigit())
-        if digits == APPROVED_CARD:
+        outcome = payment_method.removeprefix("pm_sim_").rpartition("_")[0]
+        if outcome == "approved":
             result = ChargeResult("approved", reference=f"sim_{uuid.uuid4().hex}")
         else:
-            result = ChargeResult("declined", decline_reason=DECLINED_CARDS.get(digits, "card_declined"))
+            # Un token que no es de esta pasarela se rechaza
+            reason = outcome if outcome in DECLINED_CARDS.values() else "card_declined"
+            result = ChargeResult("declined", decline_reason=reason)
         try:
             async with self._sessions()() as session:
                 # Con la misma clave gana el primer intento: se devuelve lo que quedó guardado

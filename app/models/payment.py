@@ -1,14 +1,26 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Index, Integer, String, UniqueConstraint, Uuid, func, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    Uuid,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 from app.models.wallet import USER_ID_LENGTH
 
-# Lo que se cobra. points: un paquete de puntos. Cada tipo tiene su efecto al acreditar (payment_saga._effect).
-PAYMENT_KINDS = ("points",)
+# Lo que se cobra. points: un paquete de puntos. premium: el alta de Premium. premium_renewal: la renovación de
+# una suscripción. Cada tipo tiene su efecto al completarse (payment_saga._effect).
+PAYMENT_KINDS = ("points", "premium", "premium_renewal")
 
 # pending: registrado, el cobro no se confirmó (en curso, o se cortó a mitad: lo concilia el worker).
 # completed: cobrado y aplicado. failed: rechazado, o nunca se cobró. refunded: se cobró pero no se pudo aplicar,
@@ -26,10 +38,10 @@ class Payment(Base):
     __tablename__ = "payments"
     __table_args__ = (
         UniqueConstraint("user_id", "idempotency_key", name="uq_payments_user_id_idempotency_key"),
-        # No f"{PAYMENT_KINDS}": con un solo elemento la tupla sale como ('points',), que no es SQL válido
-        CheckConstraint(f"kind IN ({', '.join(repr(kind) for kind in PAYMENT_KINDS)})", name="kind_valid"),
+        CheckConstraint(f"kind IN {PAYMENT_KINDS}", name="kind_valid"),
         CheckConstraint(f"status IN {PAYMENT_STATUSES}", name="status_valid"),
         CheckConstraint("kind <> 'points' OR points > 0", name="points_details"),
+        CheckConstraint("kind <> 'premium_renewal' OR subscription_id IS NOT NULL", name="renewal_details"),
         CheckConstraint("price_cents > 0", name="price_positive"),
         CheckConstraint(
             "status <> 'completed' OR (payment_reference IS NOT NULL AND completed_at IS NOT NULL)",
@@ -51,6 +63,12 @@ class Payment(Base):
     price_cents: Mapped[int] = mapped_column(Integer, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", server_default="pending")
+    # Token de la tarjeta en la pasarela (nunca la tarjeta). NULL en las compras de antes de los tokens
+    payment_method: Mapped[str | None] = mapped_column(String(128))
+    # La suscripción que dio de alta (premium) o que renueva (premium_renewal)
+    subscription_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("subscriptions.id", ondelete="RESTRICT")
+    )
     # Comprobante del cobro en la pasarela (nunca datos de la tarjeta)
     payment_reference: Mapped[str | None] = mapped_column(String(128))
     # card_declined, insufficient_funds, not_charged...

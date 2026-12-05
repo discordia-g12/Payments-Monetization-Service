@@ -123,13 +123,17 @@ def test_un_mismo_cobro_no_acredita_dos_veces():
 
 def test_un_usuario_tiene_una_sola_suscripcion_viva():
     subscription = (
-        "INSERT INTO subscriptions (id, user_id, plan, status, current_period_start, current_period_end) "
-        "VALUES (gen_random_uuid(), 'u1', 'monthly', '{status}', now(), now() + interval '30 days')"
+        "INSERT INTO subscriptions (id, user_id, plan, status, current_period_start, current_period_end, "
+        "payment_method) VALUES (gen_random_uuid(), 'u1', 'monthly', '{status}', now(), now() + interval '30 days', "
+        "'pm_sim_approved_x')"
     )
     # Una vencida no cuenta
     run(execute(subscription.format(status="expired"), subscription.format(status="active")))
     with pytest.raises(IntegrityError, match="uq_subscriptions_live_user_id"):
         run(execute(subscription.format(status="active"), subscription.format(status="past_due")))
+    # Una cancelada sigue viva hasta que vence
+    with pytest.raises(IntegrityError, match="uq_subscriptions_live_user_id"):
+        run(execute(subscription.format(status="canceled"), subscription.format(status="active")))
 
 
 def test_el_nivel_de_boost_va_de_0_a_3():

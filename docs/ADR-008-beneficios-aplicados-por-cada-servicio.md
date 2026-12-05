@@ -27,4 +27,5 @@ invitación propia, insignia), sobre recursos que pertenecen a otros servicios.
 - Los clientes ven el nivel sin llamar a Payments y los beneficios no dependen de que esté arriba.
 - El nivel llega con demora (consistencia eventual) y el consumidor tiene que ignorar eventos viejos.
 - Los ids de beneficio (`emoji_slots_20`, `attachments_25mb`, etc.) son un contrato entre servicios.
-- El límite de adjuntos con Premium queda pendiente junto con Premium.
+- Premium sigue el mismo modelo con su propio evento ([ADR-011](ADR-011-plan-premium.md)). El límite de adjuntos
+  con Premium queda pendiente hasta que Chat-Engine lo consuma.

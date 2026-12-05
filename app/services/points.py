@@ -74,7 +74,7 @@ async def purchase_points(
         gateway,
         user_id=user_id,
         idempotency_key=idempotency_key,
-        card_number=card_number,
+        payment_method=await payment_saga.save_card(gateway, card_number),
         kind="points",
         product_id=package.id,
         price_cents=package.price_cents,

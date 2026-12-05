@@ -42,7 +42,10 @@ async def pending_purchase(sessions, key="k1") -> Payment:
 async def charge(gateway, purchase: Payment, card=APPROVED_CARD):
     """El cobro del paso 2, hecho en la pasarela (con el id de la compra como clave)."""
     return await gateway.charge(
-        amount_cents=purchase.price_cents, currency="USD", card_number=card, idempotency_key=str(purchase.id)
+        amount_cents=purchase.price_cents,
+        currency="USD",
+        payment_method=await gateway.tokenize(card),
+        idempotency_key=str(purchase.id),
     )
 
 

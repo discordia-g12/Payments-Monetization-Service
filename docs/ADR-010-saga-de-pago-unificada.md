@@ -45,6 +45,7 @@ conciliación los encuentra después de un reinicio.
 
 ## Consecuencias
 
+- Premium usa la saga con dos tipos más ([ADR-011](ADR-011-plan-premium.md)).
 - Un producto nuevo que cobra es un `kind`, sus columnas en `payments` (o una tabla propia que apunte al pago) y
   un efecto.
 - La compensación bloquea el pago mientras devuelve el cobro: la conciliación no lo puede aplicar en el medio.

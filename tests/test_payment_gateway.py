@@ -16,7 +16,8 @@ def new_gateway(sessions):
 
 
 async def charge(gateway: SimulatedPaymentGateway, card: str, key: str = "k1"):
-    return await gateway.charge(amount_cents=499, currency="USD", card_number=card, idempotency_key=key)
+    token = await gateway.tokenize(card)
+    return await gateway.charge(amount_cents=499, currency="USD", payment_method=token, idempotency_key=key)
 
 
 async def test_la_tarjeta_4242_se_aprueba_con_un_comprobante_unico(new_gateway):
@@ -74,6 +75,24 @@ async def test_devolver_un_cobro_que_no_existe_falla(new_gateway):
 
 async def test_find_charge_sin_cobro_devuelve_none(new_gateway):
     assert await new_gateway().find_charge("nunca-cobrada") is None
+
+
+async def test_el_token_no_tiene_el_numero_de_tarjeta_y_se_puede_volver_a_cobrar(new_gateway):
+    token = await new_gateway().tokenize(APPROVED)
+    assert "4242" not in token
+
+    # Otra instancia (como después de un reinicio) cobra el mismo token: es lo que hace una renovación
+    first = await new_gateway().charge(amount_cents=999, currency="USD", payment_method=token, idempotency_key="p1")
+    second = await new_gateway().charge(amount_cents=999, currency="USD", payment_method=token, idempotency_key="p2")
+    assert first.approved and second.approved
+    assert first.reference != second.reference
+
+
+async def test_un_token_ajeno_se_rechaza(new_gateway):
+    result = await new_gateway().charge(
+        amount_cents=999, currency="USD", payment_method="pm_otra_pasarela", idempotency_key="p1"
+    )
+    assert (result.status, result.decline_reason) == ("declined", "card_declined")
 
 
 async def test_el_numero_de_tarjeta_no_queda_en_el_resultado(new_gateway):

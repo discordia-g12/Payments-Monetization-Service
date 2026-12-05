@@ -15,6 +15,7 @@ El cobro (paso 2) es externo: no entra en la transacción de la base. Por eso:
       termina: lo aplica, lo da por fallido o lo marca devuelto.
 
 Cada tipo de pago aporta solo su efecto (`_effect`); el cobro, la compensación y la conciliación son los mismos.
+Si el efecto lanza (p. ej. la suscripción ya no se puede renovar), el cobro se devuelve.
 """
 
 import logging
@@ -45,9 +46,13 @@ RECONCILE_AFTER = timedelta(minutes=5)
 
 def _effect(kind: str) -> Effect:
     # Import tardío: el módulo de cada producto importa la saga para cobrar
-    from app.services import points
+    from app.services import points, premium
 
-    effects: dict[str, Effect] = {"points": points.credit_points}
+    effects: dict[str, Effect] = {
+        "points": points.credit_points,
+        "premium": premium.activate,
+        "premium_renewal": premium.renew,
+    }
     return effects[kind]
 
 
@@ -222,7 +227,32 @@ async def _compensate(
     raise _pending(payment_id)
 
 
+async def _apply_or_compensate(
+    sessions: SessionFactory, gateway: PaymentGateway, payment_id: uuid.UUID, reference: str
+) -> Payment:
+    """El cobro `reference` salió: aplica el pago y, si no queda `completed`, lo compensa."""
+    try:
+        payment = await _complete(sessions, payment_id, reference)
+        if payment.status == "completed":
+            return payment
+    except Exception:
+        logger.exception("No se pudo aplicar el pago %s: se compensa", payment_id)
+    return await _compensate(sessions, gateway, payment_id, reference)
+
+
 # ── API de la saga ──
+
+
+async def save_card(gateway: PaymentGateway, card_number: str) -> str:
+    """El token de la tarjeta (`payment_method`), para pay(). La tarjeta no se guarda."""
+    try:
+        return await gateway.tokenize(card_number)
+    except PaymentGatewayError:
+        raise AppError(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "payment_gateway_unavailable",
+            "No pudimos procesar la tarjeta. No se cobró nada; probá de nuevo en un rato.",
+        ) from None
 
 
 async def pay(
@@ -231,7 +261,7 @@ async def pay(
     *,
     user_id: str,
     idempotency_key: str,
-    card_number: str,
+    payment_method: str,
     kind: str,
     product_id: str,
     price_cents: int,
@@ -239,14 +269,22 @@ async def pay(
     **details: Any,
 ) -> Payment:
     """
-    Cobra y aplica el efecto del tipo `kind`. Devuelve el pago `completed`; si no se completó, lanza AppError con
-    lo que ve el cliente. `details` son las columnas propias del tipo (points...).
+    Cobra `payment_method` (de save_card) y aplica el efecto del tipo `kind`. Devuelve el pago `completed`; si no
+    se completó, lanza AppError con lo que ve el cliente. `details` son las columnas propias del tipo (points,
+    subscription_id...).
     """
     payment, created = await _start(
         sessions,
         user_id,
         idempotency_key,
-        {"kind": kind, "product_id": product_id, "price_cents": price_cents, "currency": currency, **details},
+        {
+            "kind": kind,
+            "product_id": product_id,
+            "price_cents": price_cents,
+            "currency": currency,
+            "payment_method": payment_method,
+            **details,
+        },
     )
     if not created:
         # Reintento con la misma Idempotency-Key: la misma respuesta que la primera vez, sin cobrar de nuevo
@@ -260,7 +298,7 @@ async def pay(
 
     try:
         charge = await gateway.charge(
-            amount_cents=price_cents, currency=currency, card_number=card_number, idempotency_key=str(payment.id)
+            amount_cents=price_cents, currency=currency, payment_method=payment_method, idempotency_key=str(payment.id)
         )
     except PaymentGatewayError:
         # No se sabe si cobró: queda pendiente y la conciliación lo resuelve
@@ -270,14 +308,7 @@ async def pay(
     if not charge.approved:
         return _settled(await _fail(sessions, payment.id, charge.decline_reason or "card_declined"))
 
-    try:
-        payment = await _complete(sessions, payment.id, charge.reference)
-    except Exception:
-        # `payment` sigue siendo el pendiente del paso 1: _compensate relee el estado real antes de devolver
-        logger.exception("No se pudo aplicar el pago %s: se compensa", payment.id)
-    if payment.status != "completed":
-        payment = await _compensate(sessions, gateway, payment.id, charge.reference)
-    return _settled(payment)
+    return _settled(await _apply_or_compensate(sessions, gateway, payment.id, charge.reference))
 
 
 async def reconcile_pending_payments(
@@ -290,7 +321,8 @@ async def reconcile_pending_payments(
 ) -> int:
     """
     Termina los pagos que quedaron pendientes: le pregunta a la pasarela por el cobro de cada uno (con su id).
-    Aprobado → lo aplica. Rechazado o inexistente → fallido. Devuelto → devuelto. Devuelve cuántos cerró.
+    Aprobado → lo aplica (o lo devuelve si no se puede). Rechazado o inexistente → fallido. Devuelto → devuelto.
+    Devuelve cuántos cerró.
     """
     cutoff = (now or datetime.now(UTC)) - older_than
     async with sessions() as session:
@@ -312,7 +344,8 @@ async def reconcile_pending_payments(
             if charge is None:
                 await _fail(sessions, payment_id, "not_charged")
             elif charge.status == "approved":
-                await _complete(sessions, payment_id, charge.reference)
+                # Si ya no se puede aplicar (p. ej. una renovación de una suscripción cancelada), se devuelve
+                await _apply_or_compensate(sessions, gateway, payment_id, charge.reference)
             elif charge.status == "refunded":
                 async with sessions() as session:
                     payment = await _lock(session, payment_id)
