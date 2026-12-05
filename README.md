@@ -2,7 +2,7 @@
 
 Servicio de monetización de Discordia: billetera de puntos, compra de paquetes (con pasarela simulada) y boosts
 de servidor con sus niveles. El plan Premium está pendiente (solo existe su tabla). Cómo encaja con el resto:
-[arquitectura del sistema](https://github.com/discordia-g12/org-docs/blob/main/docs/architecture/system_architecture.md).
+[arquitectura del sistema](https://github.com/discordia-g12/discordia-orchestrator/blob/develop/docs/ARQUITECTURA.md).
 
 ## Stack
 
