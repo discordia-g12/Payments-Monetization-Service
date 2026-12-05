@@ -1,4 +1,4 @@
-"""Compras de puntos: estado de la saga de compra e idempotencia (ADR-001 §2.11)
+"""Compras de puntos: estado de la saga de compra e idempotencia (ADR-009)
 
 Revision ID: c4d9e1f27a85
 Revises: b7e2c4a91d30

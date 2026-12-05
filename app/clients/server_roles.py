@@ -1,4 +1,4 @@
-"""Cliente de Server-Roles: quiénes son miembros de un servidor (ADR-001 §2.9)."""
+"""Cliente de Server-Roles: quiénes son miembros de un servidor (ADR-007)."""
 
 import logging
 from typing import Protocol

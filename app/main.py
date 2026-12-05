@@ -12,7 +12,7 @@ from app.api.v1 import boosts, points
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.db.session import DatabaseNotConfiguredError, get_engine, get_sessionmaker
-from app.services.points import reconcile_pending_purchases
+from app.services.payment_saga import reconcile_pending_payments
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("payments")
@@ -22,16 +22,13 @@ RECONCILE_INTERVAL_SECONDS = 60
 
 
 async def reconcile_forever() -> None:
-    """
-    Conciliación de compras a medias (ADR-001 §2.11), cada minuto. Corre en el proceso de la API y no en un
-    worker aparte: la pasarela simulada guarda sus cobros en memoria y solo los ve este proceso.
-    """
+    """Conciliación de pagos a medias (ADR-010), cada minuto, en el proceso de la API."""
     while True:
         await asyncio.sleep(RECONCILE_INTERVAL_SECONDS)
         try:
-            closed = await reconcile_pending_purchases(get_sessionmaker(), get_payment_gateway())
+            closed = await reconcile_pending_payments(get_sessionmaker(), get_payment_gateway())
             if closed:
-                logger.info("Conciliación: %s compras cerradas", closed)
+                logger.info("Conciliación: %s pagos cerrados", closed)
         except Exception:
             logger.exception("Falló la vuelta de conciliación; se reintenta en %ss", RECONCILE_INTERVAL_SECONDS)
 
@@ -39,8 +36,8 @@ async def reconcile_forever() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """
-    Tarea de fondo del proceso: la conciliación de compras. El publicador del outbox NO corre acá: es su propio
-    contenedor (`python -m app.workers.outbox_publisher`, ADR-001 §2.8), como en Auth y Server-Roles.
+    Tarea de fondo del proceso: la conciliación de pagos. El publicador del outbox NO corre acá: es su propio
+    contenedor (`python -m app.workers.outbox_publisher`, ADR-006), como en Auth y Server-Roles.
     """
     task = asyncio.create_task(reconcile_forever()) if get_settings().database_url else None
     yield

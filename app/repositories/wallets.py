@@ -1,4 +1,4 @@
-"""Billetera y movimientos (ADR-001 §2.2, §2.3)."""
+"""Billetera y movimientos (ADR-002)."""
 
 import uuid
 
@@ -13,7 +13,7 @@ async def lock_wallet(session: AsyncSession, user_id: str) -> Wallet:
     """
     La billetera del usuario, bloqueada hasta el fin de la transacción (`SELECT ... FOR UPDATE`). Si no tenía,
     la crea en 0. Todo lo que mueve puntos empieza por acá; si además bloquea el contador de un servidor, lo hace
-    después (orden fijo, ADR-001 §2.3).
+    después (orden fijo, ADR-002).
     """
     # ON CONFLICT DO NOTHING: dos primeras compras simultáneas no chocan al crear la billetera
     await session.execute(insert(Wallet).values(user_id=user_id, balance=0).on_conflict_do_nothing())

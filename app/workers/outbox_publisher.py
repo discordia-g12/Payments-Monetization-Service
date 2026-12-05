@@ -1,5 +1,5 @@
 """
-Publicador del Transactional Outbox (ADR-001 §2.8): manda los eventos de outbox_events al exchange
+Publicador del Transactional Outbox (ADR-006): manda los eventos de outbox_events al exchange
 `payments.events` (topic) de RabbitMQ.
 
 - Al menos una vez: un evento se marca como publicado DESPUÉS de que RabbitMQ lo confirma. Si el proceso se corta

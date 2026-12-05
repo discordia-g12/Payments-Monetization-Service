@@ -1,4 +1,4 @@
-"""Cliente HTTP de Server-Roles (ADR-001 §2.9). Tests unitarios con httpx.MockTransport, sin red."""
+"""Cliente HTTP de Server-Roles (ADR-007). Tests unitarios con httpx.MockTransport, sin red."""
 
 import httpx
 import pytest

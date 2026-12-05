@@ -22,7 +22,7 @@ Session = Annotated[AsyncSession, Depends(get_db)]
     status_code=status.HTTP_201_CREATED,
     summary="Boostear un servidor",
     description=(
-        f"Gasta {BOOST_COST_POINTS} puntos en un boost para el servidor (ADR-001 §2.7). Cada boost es una unidad "
+        f"Gasta {BOOST_COST_POINTS} puntos en un boost para el servidor (ADR-005). Cada boost es una unidad "
         "independiente y permanente: un miembro puede dar varios. Exige `Idempotency-Key`: un reintento con la "
         "misma clave devuelve la misma respuesta sin gastar de nuevo."
     ),

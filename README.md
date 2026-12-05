@@ -12,9 +12,9 @@ de servidor con sus niveles. El plan Premium está pendiente (solo existe su tab
 
 ```text
 app/
-├── main.py       app de FastAPI, health checks y conciliación de compras (tarea de fondo)
+├── main.py       app de FastAPI, health checks y conciliación de pagos (tarea de fondo)
 ├── api/          routers de /api/v1 y dependencias (usuario, Idempotency-Key)
-├── services/     compra de puntos, boosts, niveles, catálogo y pasarela simulada
+├── services/     saga de pago, compra de puntos, boosts, niveles, catálogo y pasarela simulada
 ├── repositories/ consultas y bloqueos
 ├── models/, schemas/, db/, core/
 ├── clients/      cliente HTTP de Server-Roles
@@ -143,7 +143,7 @@ No consume ninguno. Publica en el exchange `payments.events` (topic); la routing
 
 | Evento | Cuándo |
 |---|---|
-| `payment.completed`, `payment.failed`, `payment.refunded` | Cobro acreditado, rechazado (o nunca hecho) o devuelto |
+| `payment.completed`, `payment.failed`, `payment.refunded` | Pago aplicado, rechazado (o nunca cobrado) o devuelto. Llevan `kind` |
 | `points.purchased` | Se acreditaron puntos |
 | `server.boosted`, `server.boost_removed` | Se dio o retiró un boost |
 | `server.boost_level_changed` | El servidor subió o bajó de nivel. Lo consume Server-Roles |
@@ -157,7 +157,8 @@ servicios.
 |---|---|
 | `wallets` | Saldo de puntos por usuario (nunca negativo) |
 | `point_transactions` | Historial de movimientos, solo de agregar |
-| `point_purchases` | Cada compra y el estado de su saga |
+| `payments` | Cada pago (`kind`: hoy solo `points`) y el estado de su saga |
+| `simulated_charges` | Cobros de la pasarela simulada (hacen de la base de la pasarela) |
 | `server_boosts` | Un registro por boost; retirarlo pone `removed_at` |
 | `server_boost_counters` | Boosts vigentes y nivel (0 a 3) por servidor |
 | `idempotency_records` | Respuestas guardadas por `Idempotency-Key` al boostear |
@@ -174,16 +175,15 @@ la imagen migra al arrancar y, si no queda sana, se vuelve a la anterior.
 
 ## Documentación
 
-Los comentarios del código citan secciones del ex "ADR-001" (`§2.x`); la última columna dice dónde quedó cada una.
-
-| ADR | Decisión | Antes |
-|---|---|---|
-| [001](docs/ADR-001-sqlalchemy-async-y-alembic.md) | SQLAlchemy async, Alembic y tests contra PostgreSQL | §2.1 |
-| [002](docs/ADR-002-billetera-con-saldo-e-historial.md) | Billetera con saldo e historial, y bloqueo de filas | §2.2, §2.3 |
-| [003](docs/ADR-003-idempotency-key.md) | `Idempotency-Key` en lo que cobra o gasta | §2.4 |
-| [004](docs/ADR-004-pasarela-de-pago-simulada.md) | Pasarela de pago simulada tras una interfaz | §2.5 |
-| [005](docs/ADR-005-reglas-de-puntos-y-boosts.md) | Catálogo, costo del boost y niveles (reglas de producto) | §2.6, §2.7 |
-| [006](docs/ADR-006-outbox-con-worker-propio.md) | Eventos por outbox, publicados por un worker propio | §2.8 |
-| [007](docs/ADR-007-membresia-por-http-a-server-roles.md) | Membresía consultada por HTTP a Server-Roles | §2.9 |
-| [008](docs/ADR-008-beneficios-aplicados-por-cada-servicio.md) | Cada servicio aplica sus beneficios de boost | §2.10 |
-| [009](docs/ADR-009-saga-de-compra-de-puntos.md) | Saga de compra y conciliación | §2.11 |
+| ADR | Decisión |
+|---|---|
+| [001](docs/ADR-001-sqlalchemy-async-y-alembic.md) | SQLAlchemy async, Alembic y tests contra PostgreSQL |
+| [002](docs/ADR-002-billetera-con-saldo-e-historial.md) | Billetera con saldo e historial, y bloqueo de filas |
+| [003](docs/ADR-003-idempotency-key.md) | `Idempotency-Key` en lo que cobra o gasta |
+| [004](docs/ADR-004-pasarela-de-pago-simulada.md) | Pasarela de pago simulada tras una interfaz |
+| [005](docs/ADR-005-reglas-de-puntos-y-boosts.md) | Catálogo, costo del boost y niveles (reglas de producto) |
+| [006](docs/ADR-006-outbox-con-worker-propio.md) | Eventos por outbox, publicados por un worker propio |
+| [007](docs/ADR-007-membresia-por-http-a-server-roles.md) | Membresía consultada por HTTP a Server-Roles |
+| [008](docs/ADR-008-beneficios-aplicados-por-cada-servicio.md) | Cada servicio aplica sus beneficios de boost |
+| [009](docs/ADR-009-saga-de-compra-de-puntos.md) | Saga de compra y conciliación (reemplazado por 010) |
+| [010](docs/ADR-010-saga-de-pago-unificada.md) | Una sola saga de pago para todo lo que se cobra |

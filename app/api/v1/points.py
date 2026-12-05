@@ -36,7 +36,7 @@ async def list_packages(_: CurrentUser) -> PackagesOut:
     status_code=status.HTTP_201_CREATED,
     summary="Comprar un paquete de puntos",
     description=(
-        "Cobra el paquete y acredita los puntos (ADR-001 §2.11). Exige `Idempotency-Key`: un reintento con la "
+        "Cobra el paquete y acredita los puntos (ADR-010). Exige `Idempotency-Key`: un reintento con la "
         "misma clave devuelve el mismo resultado sin cobrar de nuevo. Tarjetas de prueba: 4242 4242 4242 4242 "
         "(aprobada), 4000 0000 0000 0002 y 4000 0000 0000 9995 (rechazadas)."
     ),

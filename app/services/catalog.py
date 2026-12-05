@@ -1,5 +1,5 @@
 """
-Catálogo de paquetes de puntos (ADR-001 §2.6). Fijo en código, con los precios que ya muestra la web
+Catálogo de paquetes de puntos (ADR-005). Fijo en código, con los precios que ya muestra la web
 (Ajustes → Factura). El cliente manda solo el id: los puntos y el precio salen siempre de acá.
 """
 

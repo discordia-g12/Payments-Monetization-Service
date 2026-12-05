@@ -23,6 +23,8 @@ pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="sin DATABASE_URL (en e
 
 ROOT = Path(__file__).resolve().parents[1]
 TABLES = {
+    "payments",
+    "simulated_charges",
     "wallets",
     "point_transactions",
     "server_boosts",

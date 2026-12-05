@@ -11,7 +11,7 @@ Un reintento de red al comprar o boostear no puede cobrar ni gastar dos veces.
 
 - Comprar y boostear exigen el header `Idempotency-Key`, que el cliente genera por intento. La clave es por
   usuario.
-- En una compra la clave vive en la propia fila de `point_purchases` ([ADR-009](ADR-009-saga-de-compra-de-puntos.md)).
+- En un pago la clave vive en la propia fila de `payments` ([ADR-010](ADR-010-saga-de-pago-unificada.md)).
   Para boostear se guarda en `idempotency_records` con un hash del pedido.
 - Misma clave y pedido: se devuelve el resultado anterior. Misma clave con otro pedido: `422`.
 - Mientras el primero sigue en curso: una compra responde `409`; un boost espera y recibe la misma respuesta.

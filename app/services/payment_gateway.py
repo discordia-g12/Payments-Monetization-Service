@@ -1,14 +1,21 @@
 """
-Pasarela de pago (ADR-001 §2.5). El servicio cobra a través de `PaymentGateway`; hoy la única implementación es
+Pasarela de pago (ADR-004). El servicio cobra a través de `PaymentGateway`; hoy la única implementación es
 la simulada. Una real (Mercado Pago, Stripe) es otra clase con los mismos tres métodos.
 
 Nunca se guarda ni se loguea el número de tarjeta: entra a charge() y se descarta.
 """
 
-import asyncio
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.models import SimulatedCharge
 
 ChargeStatus = Literal["approved", "declined", "refunded"]
 
@@ -33,7 +40,7 @@ class PaymentGatewayError(Exception):
 class PaymentGateway(Protocol):
     async def charge(self, *, amount_cents: int, currency: str, card_number: str, idempotency_key: str) -> ChargeResult:
         """
-        Cobra. `idempotency_key` es el id de la compra: la pasarela no cobra dos veces con la misma clave
+        Cobra. `idempotency_key` es el id del pago: la pasarela no cobra dos veces con la misma clave
         (devuelve el resultado del primer intento).
         """
         ...
@@ -43,7 +50,7 @@ class PaymentGateway(Protocol):
         ...
 
     async def find_charge(self, idempotency_key: str) -> ChargeResult | None:
-        """El cobro hecho con esa clave, o None si nunca se cobró (para conciliar compras a medias)."""
+        """El cobro hecho con esa clave, o None si nunca se cobró (para conciliar pagos a medias)."""
         ...
 
 
@@ -55,40 +62,67 @@ DECLINED_CARDS = {
 }
 
 
+def _result(row: SimulatedCharge) -> ChargeResult:
+    return ChargeResult(row.status, reference=row.reference, decline_reason=row.decline_reason)  # type: ignore[arg-type]
+
+
 class SimulatedPaymentGateway:
     """
     Pasarela simulada: aprueba solo la tarjeta 4242 4242 4242 4242 y rechaza todo lo demás (nunca aprueba por
-    defecto). Los cobros viven en memoria del proceso, como si fueran los de la pasarela: si el servicio se
-    reinicia, find_charge ya no los encuentra y la conciliación da esas compras por no cobradas.
+    defecto). Guarda sus cobros en `simulated_charges`, en transacciones propias (como si fuera la base de la
+    pasarela): sobreviven a un reinicio, así la conciliación los encuentra. Si la base falla, lanza
+    PaymentGatewayError, igual que una pasarela que no responde.
+
+    `sessions` se llama en cada operación: el servicio arranca aunque todavía no haya DATABASE_URL.
     """
 
-    def __init__(self) -> None:
-        self._charges: dict[str, ChargeResult] = {}
-        self._lock = asyncio.Lock()
+    def __init__(self, sessions: Callable[[], async_sessionmaker[AsyncSession]]) -> None:
+        self._sessions = sessions
 
     async def charge(self, *, amount_cents: int, currency: str, card_number: str, idempotency_key: str) -> ChargeResult:
         if amount_cents <= 0:
             raise ValueError("amount_cents tiene que ser positivo")
         digits = "".join(ch for ch in card_number if ch.isdigit())
-        async with self._lock:
-            if idempotency_key in self._charges:
-                return self._charges[idempotency_key]
-            if digits == APPROVED_CARD:
-                result = ChargeResult("approved", reference=f"sim_{uuid.uuid4().hex}")
-            else:
-                result = ChargeResult("declined", decline_reason=DECLINED_CARDS.get(digits, "card_declined"))
-            self._charges[idempotency_key] = result
-            return result
+        if digits == APPROVED_CARD:
+            result = ChargeResult("approved", reference=f"sim_{uuid.uuid4().hex}")
+        else:
+            result = ChargeResult("declined", decline_reason=DECLINED_CARDS.get(digits, "card_declined"))
+        try:
+            async with self._sessions()() as session:
+                # Con la misma clave gana el primer intento: se devuelve lo que quedó guardado
+                await session.execute(
+                    insert(SimulatedCharge)
+                    .values(
+                        idempotency_key=idempotency_key,
+                        status=result.status,
+                        reference=result.reference,
+                        decline_reason=result.decline_reason,
+                    )
+                    .on_conflict_do_nothing(index_elements=["idempotency_key"])
+                )
+                await session.commit()
+                return _result(await session.get_one(SimulatedCharge, idempotency_key))
+        except SQLAlchemyError as exc:
+            raise PaymentGatewayError("La pasarela simulada no pudo registrar el cobro") from exc
 
     async def refund(self, reference: str) -> None:
-        async with self._lock:
-            for key, result in self._charges.items():
-                if result.reference == reference:
-                    if result.status == "approved":
-                        self._charges[key] = ChargeResult("refunded", reference=reference)
-                    return
-        raise PaymentGatewayError(f"No existe el cobro {reference}")
+        try:
+            async with self._sessions()() as session:
+                row = await session.scalar(
+                    select(SimulatedCharge).where(SimulatedCharge.reference == reference).with_for_update()
+                )
+                if row is None:
+                    raise PaymentGatewayError(f"No existe el cobro {reference}")
+                if row.status == "approved":
+                    row.status = "refunded"
+                    await session.commit()
+        except SQLAlchemyError as exc:
+            raise PaymentGatewayError(f"La pasarela simulada no pudo devolver {reference}") from exc
 
     async def find_charge(self, idempotency_key: str) -> ChargeResult | None:
-        async with self._lock:
-            return self._charges.get(idempotency_key)
+        try:
+            async with self._sessions()() as session:
+                row = await session.get(SimulatedCharge, idempotency_key)
+                return _result(row) if row else None
+        except SQLAlchemyError as exc:
+            raise PaymentGatewayError("La pasarela simulada no responde") from exc
