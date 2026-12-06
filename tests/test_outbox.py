@@ -1,5 +1,5 @@
 """
-Publicador del outbox (ADR-001 §2.8). Contra PostgreSQL; RabbitMQ se reemplaza por un exchange falso que guarda lo
+Publicador del outbox (ADR-006). Contra PostgreSQL; RabbitMQ se reemplaza por un exchange falso que guarda lo
 publicado.
 """
 

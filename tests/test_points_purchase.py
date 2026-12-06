@@ -1,11 +1,11 @@
-"""Historia: Comprar puntos (ADR-001 §2.2, §2.4 a §2.6 y la saga de §2.11). Contra PostgreSQL."""
+"""Historia: Comprar puntos (ADR-002 a ADR-005 y la saga de ADR-010). Contra PostgreSQL."""
 
 import asyncio
 
 import pytest
 from sqlalchemy import func, select
 
-from app.models import OutboxEvent, PointPurchase, PointTransaction, Wallet
+from app.models import OutboxEvent, Payment, PointTransaction, Wallet
 
 APPROVED_CARD = "4242424242424242"
 DECLINED_CARD = "4000000000000002"
@@ -78,7 +78,7 @@ async def test_el_paquete_tiene_que_existir(client, as_user, db_session):
 
     assert response.status_code == 422
     assert response.json()["code"] == "unknown_package"
-    assert await count(db_session, PointPurchase) == 0
+    assert await count(db_session, Payment) == 0
 
 
 async def test_el_cliente_no_puede_mandar_puntos_ni_precio(client, as_user):
@@ -117,7 +117,7 @@ async def test_ca2_pago_rechazado_no_acredita_e_informa_el_motivo(client, as_use
     assert response.json()["reason"] == reason
     assert (await db_session.get(Wallet, "u1")).balance == 500
     assert await count(db_session, PointTransaction) == 1
-    purchase = await db_session.scalar(select(PointPurchase).where(PointPurchase.idempotency_key == "rechazada"))
+    purchase = await db_session.scalar(select(Payment).where(Payment.idempotency_key == "rechazada"))
     assert (purchase.status, purchase.failure_reason) == ("failed", reason)
 
 
@@ -134,7 +134,7 @@ async def test_si_la_pasarela_no_responde_no_se_acredita_y_queda_pendiente(clien
     assert response.status_code == 503
     assert response.json()["code"] == "payment_pending"
     assert await count(db_session, Wallet) == 0
-    purchase = (await db_session.execute(select(PointPurchase))).scalar_one()
+    purchase = (await db_session.execute(select(Payment))).scalar_one()
     assert purchase.status == "pending"
 
 
@@ -193,7 +193,7 @@ async def test_sin_usuario_responde_401(client):
     assert response.json()["code"] == "unauthenticated"
 
 
-# ── Idempotencia (ADR-001 §2.4) ──
+# ── Idempotencia (ADR-003) ──
 
 
 async def test_reintentar_con_la_misma_clave_no_cobra_dos_veces(client, as_user, db_session, gateway):
@@ -230,7 +230,7 @@ async def test_comprar_sin_idempotency_key_responde_400(client, as_user, db_sess
     )
     assert response.status_code == 400
     assert response.json()["code"] == "idempotency_key_required"
-    assert await count(db_session, PointPurchase) == 0
+    assert await count(db_session, Payment) == 0
 
 
 async def test_la_clave_es_por_usuario(client, as_user):
@@ -251,7 +251,7 @@ async def test_el_numero_de_tarjeta_no_vuelve_en_los_errores(client, as_user):
     assert "4242" not in response.text
 
 
-# ── Concurrencia (ADR-001 §2.3) ──
+# ── Concurrencia (ADR-002) ──
 
 
 async def test_compras_simultaneas_del_mismo_usuario_suman_bien(client, as_user, db_session):

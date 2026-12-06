@@ -19,7 +19,7 @@ class PurchaseIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     package_id: str = Field(max_length=32, examples=["points_500"])
-    # Solo tarjetas de prueba (ADR-001 §2.5). repr=False: nunca aparece en logs ni en errores
+    # Solo tarjetas de prueba (ADR-004). repr=False: nunca aparece en logs ni en errores
     card_number: str = Field(
         min_length=12, max_length=23, pattern=r"^[0-9 ]+$", repr=False, examples=["4242 4242 4242 4242"]
     )
@@ -30,7 +30,8 @@ class PurchaseOut(BaseModel):
 
     id: uuid.UUID
     status: str
-    package_id: str
+    # En la tabla de pagos es product_id; la API sigue diciendo package_id
+    package_id: str = Field(validation_alias="product_id")
     points: int
     price_cents: int
     currency: str

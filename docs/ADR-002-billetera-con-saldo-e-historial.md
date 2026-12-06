@@ -12,7 +12,7 @@ negativo ni detectar dos veces que un servidor cruzó un umbral de nivel.
 
 - `wallets` guarda el saldo, con `CHECK (balance >= 0)`. `point_transactions` es un libro que solo se agrega,
   con el saldo que quedó en cada fila. Saldo y movimiento se escriben en la misma transacción.
-- Una compra rechazada no mueve puntos: queda en `point_purchases`, no en el historial.
+- Una compra rechazada no mueve puntos: queda en `payments`, no en el historial.
 - Todo lo que mueve puntos bloquea la billetera con `SELECT ... FOR UPDATE`.
 - `server_boost_counters` tiene una fila por servidor (boosts vigentes y nivel), que se bloquea al boostear o
   retirar.

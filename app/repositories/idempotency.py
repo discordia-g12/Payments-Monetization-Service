@@ -1,6 +1,6 @@
 """
-Idempotency-Key para lo que gasta puntos y no es una compra (ADR-001 §2.4). La compra usa su propia fila
-(point_purchases); el boost usa idempotency_records.
+Idempotency-Key para lo que gasta puntos y no es una compra (ADR-003). La compra usa su propia fila
+(payments); el boost usa idempotency_records.
 
 Uso, dentro de la transacción de la operación:
 

@@ -1,5 +1,5 @@
 """
-Boostear un servidor y retirar un boost (ADR-001 §2.3, §2.7, §2.9). A diferencia de la compra, todo pasa en
+Boostear un servidor y retirar un boost (ADR-002, ADR-005, ADR-007). A diferencia de la compra, todo pasa en
 UNA transacción local (no hay nada externo que compensar): la membresía se consulta antes de tocar nada.
 """
 

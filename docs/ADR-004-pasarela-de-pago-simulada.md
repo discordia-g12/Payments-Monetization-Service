@@ -21,6 +21,7 @@ implementación simulada que decide según tarjetas de prueba como las del modo 
 ## Consecuencias
 
 - Cambiar de pasarela es otra implementación de la interfaz. Una que confirme por webhook necesita otro ADR.
-- La simulada guarda los cobros en memoria: si el servicio se reinicia los olvida y la conciliación da por no
-  cobradas las compras a medias.
-- Por eso la conciliación corre dentro del proceso de la API ([ADR-009](ADR-009-saga-de-compra-de-puntos.md)).
+- La simulada guarda sus cobros en la tabla `simulated_charges`, en transacciones propias (no en las de la
+  saga). Antes los guardaba en memoria: después de un reinicio la conciliación daba por no cobradas compras que
+  sí se habían cobrado ([ADR-010](ADR-010-saga-de-pago-unificada.md)).
+- Si la base falla, la simulada responde como una pasarela caída (`PaymentGatewayError`): no se sabe si cobró.

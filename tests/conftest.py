@@ -1,5 +1,5 @@
 """
-Fixtures compartidos. Los tests de negocio corren contra PostgreSQL de verdad (ADR-001 §3: SQLite no tiene
+Fixtures compartidos. Los tests de negocio corren contra PostgreSQL de verdad (ADR-001: SQLite no tiene
 FOR UPDATE ni índices parciales). Sin DATABASE_URL se saltean; con Docker:
 `docker compose --profile test run --rm tests`.
 """
@@ -29,7 +29,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Tablas de negocio, en un orden que respeta las claves foráneas (para TRUNCATE alcanza con CASCADE)
 TABLES = (
-    "point_purchases",
+    "payments",
+    "simulated_charges",
     "point_transactions",
     "server_boosts",
     "server_boost_counters",
@@ -117,16 +118,16 @@ async def client(sessions, gateway, server_roles) -> AsyncGenerator[AsyncClient]
         app.dependency_overrides.clear()
 
 
-# ── Pasarela de pago (ADR-001 §2.5) ──
+# ── Pasarela de pago (ADR-004) ──
 
 
 class TestGateway(SimulatedPaymentGateway):
-    """La pasarela simulada, con fallas a pedido para probar la saga de compra."""
+    """La pasarela simulada sobre la base del test, con fallas a pedido para probar la saga de pago."""
 
     __test__ = False  # no es una clase de tests
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+        super().__init__(lambda: sessions)
         self.unavailable = False  # charge() lanza: no se sabe si cobró
         self.refund_fails = False
         self.charge_calls = 0
@@ -146,8 +147,8 @@ class TestGateway(SimulatedPaymentGateway):
 
 
 @pytest.fixture
-def gateway() -> TestGateway:
-    return TestGateway()
+def gateway(sessions) -> TestGateway:
+    return TestGateway(sessions)
 
 
 @pytest.fixture
@@ -163,7 +164,7 @@ def as_user() -> Callable[..., dict[str, str]]:
     return headers
 
 
-# ── Server-Roles (membresía, ADR-001 §2.9) ──
+# ── Server-Roles (membresía, ADR-007) ──
 
 
 class FakeServerRoles:

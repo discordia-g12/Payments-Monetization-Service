@@ -1,4 +1,4 @@
-"""Transactional Outbox (ADR-001 §2.8): el evento se guarda en la misma transacción que el cambio."""
+"""Transactional Outbox (ADR-006): el evento se guarda en la misma transacción que el cambio."""
 
 from datetime import UTC, datetime
 from typing import Any

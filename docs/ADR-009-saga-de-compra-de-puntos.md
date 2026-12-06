@@ -1,6 +1,6 @@
 # ADR-009: Saga de compra de puntos y conciliación
 
-- **Estado:** Aceptado
+- **Estado:** Reemplazado por [ADR-010](ADR-010-saga-de-pago-unificada.md)
 - **Fecha:** 24/11/2026
 
 ## Contexto
