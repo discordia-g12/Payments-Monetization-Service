@@ -8,6 +8,7 @@ from app.clients.server_roles import HttpServerRolesClient, ServerRolesClient, U
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.db.session import get_session_factory, get_sessionmaker
+from app.services.mercadopago import MercadoPago
 from app.services.payment_gateway import PaymentGateway, SimulatedPaymentGateway
 
 IDEMPOTENCY_KEY_MAX_LENGTH = 255
@@ -47,6 +48,29 @@ def get_payment_gateway() -> PaymentGateway:
 
 
 @lru_cache
+def _mercadopago_for(
+    access_token: str, ars_per_usd: float, public_api_url: str | None, web_app_url: str
+) -> MercadoPago:
+    notification_url = f"{public_api_url.rstrip('/')}/api/v1/payments/webhooks/mercadopago" if public_api_url else None
+    return MercadoPago(
+        access_token, ars_per_usd=ars_per_usd, notification_url=notification_url, web_app_url=web_app_url
+    )
+
+
+def get_mercadopago() -> MercadoPago | None:
+    """
+    Mercado Pago si PAYMENT_GATEWAY=mercadopago (ADR-012); None con la pasarela simulada. Sin MP_ACCESS_TOKEN
+    cobrar responde 503: nunca cae a la simulada.
+    """
+    settings = get_settings()
+    if settings.payment_gateway != "mercadopago":
+        return None
+    return _mercadopago_for(
+        settings.mp_access_token or "", settings.mp_ars_per_usd, settings.public_api_url, settings.web_app_url
+    )
+
+
+@lru_cache
 def _server_roles_for(url: str | None, timeout_seconds: float) -> ServerRolesClient:
     if not url:
         return UnconfiguredServerRolesClient()
@@ -62,5 +86,6 @@ def get_server_roles() -> ServerRolesClient:
 CurrentUser = Annotated[str, Depends(get_current_user_id)]
 IdempotencyKey = Annotated[str, Depends(get_idempotency_key)]
 Gateway = Annotated[PaymentGateway, Depends(get_payment_gateway)]
+MercadoPagoClient = Annotated[MercadoPago | None, Depends(get_mercadopago)]
 ServerRoles = Annotated[ServerRolesClient, Depends(get_server_roles)]
 Sessions = Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)]

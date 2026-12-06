@@ -3,6 +3,8 @@
 - **Estado:** Aceptado
 - **Fecha:** 06/12/2026
 - **Reemplaza a:** [ADR-009](ADR-009-saga-de-compra-de-puntos.md)
+- **Actualizado por:** [ADR-012](ADR-012-mercadopago.md): con Mercado Pago el paso 2 (cobrar) lo hace el comprador
+  en MP y el paso 3 corre cuando MP lo confirma (webhook, consulta o conciliación)
 
 ## Contexto
 

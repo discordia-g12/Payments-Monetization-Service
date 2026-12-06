@@ -1,12 +1,14 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser, Gateway, IdempotencyKey, Sessions
+from app.api.deps import CurrentUser, Gateway, IdempotencyKey, MercadoPagoClient, Sessions
+from app.core.errors import AppError
 from app.db.session import get_db
 from app.schemas.points import (
+    CheckoutOut,
     MovementOut,
     PackageOut,
     PackagesOut,
@@ -32,16 +34,19 @@ async def list_packages(_: CurrentUser) -> PackagesOut:
 
 @router.post(
     "/purchases",
-    response_model=PurchaseResultOut,
+    response_model=PurchaseResultOut | CheckoutOut,
     status_code=status.HTTP_201_CREATED,
     summary="Comprar un paquete de puntos",
     description=(
-        "Cobra el paquete y acredita los puntos (ADR-010). Exige `Idempotency-Key`: un reintento con la "
-        "misma clave devuelve el mismo resultado sin cobrar de nuevo. Tarjetas de prueba: 4242 4242 4242 4242 "
-        "(aprobada), 4000 0000 0000 0002 y 4000 0000 0000 9995 (rechazadas)."
+        "Exige `Idempotency-Key`: un reintento con la misma clave devuelve el mismo resultado sin cobrar de nuevo. "
+        "Con Mercado Pago (ADR-012) responde 202 con `checkout_url`: se paga ahí y los puntos se acreditan cuando "
+        "MP confirma (consultar GET /api/v1/payments/{payment_id}). Con la pasarela simulada (ADR-010) cobra "
+        "`card_number` y responde 201: 4242 4242 4242 4242 se aprueba, 4000 0000 0000 0002 y "
+        "4000 0000 0000 9995 se rechazan."
     ),
     responses={
         **ERRORS,
+        status.HTTP_202_ACCEPTED: {"model": CheckoutOut, "description": "Mercado Pago: pagar en `checkout_url`"},
         status.HTTP_400_BAD_REQUEST: {"description": "Falta Idempotency-Key"},
         status.HTTP_402_PAYMENT_REQUIRED: {"description": "Pago rechazado: no se acreditó nada (`reason`)"},
         status.HTTP_409_CONFLICT: {"description": "Esa compra todavía se está procesando"},
@@ -52,8 +57,22 @@ async def list_packages(_: CurrentUser) -> PackagesOut:
     },
 )
 async def purchase(
-    body: PurchaseIn, user_id: CurrentUser, idempotency_key: IdempotencyKey, sessions: Sessions, gateway: Gateway
-) -> PurchaseResultOut:
+    body: PurchaseIn,
+    user_id: CurrentUser,
+    idempotency_key: IdempotencyKey,
+    sessions: Sessions,
+    gateway: Gateway,
+    mp: MercadoPagoClient,
+    response: Response,
+) -> PurchaseResultOut | CheckoutOut:
+    if mp is not None:
+        payment, url = await points.purchase_checkout(
+            sessions, mp, user_id=user_id, idempotency_key=idempotency_key, package_id=body.package_id
+        )
+        response.status_code = status.HTTP_202_ACCEPTED
+        return CheckoutOut(payment_id=payment.id, status=payment.status, checkout_url=url)
+    if body.card_number is None:
+        raise AppError(status.HTTP_422_UNPROCESSABLE_CONTENT, "card_number_required", "Falta el número de tarjeta.")
     outcome = await points.purchase_points(
         sessions,
         gateway,

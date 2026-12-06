@@ -21,10 +21,12 @@ class SubscribeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plan: Literal["monthly", "yearly"]
-    # Solo tarjetas de prueba (ADR-004). repr=False: nunca aparece en logs ni en errores
-    card_number: str = Field(
-        min_length=12, max_length=23, pattern=r"^[0-9 ]+$", repr=False, examples=["4242 4242 4242 4242"]
+    # Solo con la pasarela simulada, y solo tarjetas de prueba (ADR-004). repr=False: nunca aparece en logs
+    card_number: str | None = Field(
+        default=None, min_length=12, max_length=23, pattern=r"^[0-9 ]+$", repr=False, examples=["4242 4242 4242 4242"]
     )
+    # Solo con Mercado Pago: el mail de la cuenta de MP que paga (MP rechaza la suscripción si no coincide)
+    payer_email: str | None = Field(default=None, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class SubscriptionOut(BaseModel):

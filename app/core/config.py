@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -25,6 +27,19 @@ class Settings(BaseSettings):
     rabbitmq_exchange: str = "payments.events"
     outbox_poll_interval_seconds: float = 2.0
     outbox_batch_size: int = 50
+
+    # Pasarela (ADR-012): simulated (tarjetas de prueba, la de los tests y el CI) o mercadopago (Checkout Pro y
+    # suscripciones de MP; el cobro se confirma por webhook)
+    payment_gateway: Literal["simulated", "mercadopago"] = "simulated"
+    # Access Token del vendedor (APP_USR-... de un usuario de prueba) y la clave secreta de los webhooks
+    mp_access_token: str | None = None
+    mp_webhook_secret: str | None = None
+    # MP en Argentina cobra en ARS y el catálogo está en USD: se convierte con esta cotización fija
+    # shortcut: cotización a mano en una variable; pasar el catálogo a ARS si algún día se cobra de verdad.
+    mp_ars_per_usd: float = 1000.0
+    # URL pública de Kong (notification_url de MP) y de la web (adonde vuelve el comprador desde MP)
+    public_api_url: str | None = None
+    web_app_url: str = "http://localhost:5173"
 
 
 def async_database_url(url: str) -> str:

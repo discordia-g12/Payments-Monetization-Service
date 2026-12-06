@@ -1,6 +1,6 @@
 # ADR-004: Pasarela de pago simulada tras una interfaz
 
-- **Estado:** Aceptado
+- **Estado:** Reemplazado en parte por [ADR-012](ADR-012-mercadopago.md) (la simulada queda para tests y CI)
 - **Fecha:** 24/11/2026
 
 ## Contexto

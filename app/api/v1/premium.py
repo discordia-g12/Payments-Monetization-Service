@@ -1,10 +1,12 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser, Gateway, IdempotencyKey, Sessions
+from app.api.deps import CurrentUser, Gateway, IdempotencyKey, MercadoPagoClient, Sessions
+from app.core.errors import AppError
 from app.db.session import get_db
+from app.schemas.points import CheckoutOut
 from app.schemas.premium import (
     MySubscriptionOut,
     PremiumPlanOut,
@@ -43,15 +45,18 @@ async def list_plans(_: CurrentUser) -> PremiumPlansOut:
 
 @router.post(
     "/subscription",
-    response_model=SubscriptionOut,
+    response_model=SubscriptionOut | CheckoutOut,
     status_code=status.HTTP_201_CREATED,
     summary="Suscribirse a Premium",
     description=(
-        "Cobra el primer período y activa Premium (ADR-010, ADR-011). Se renueva solo al final de cada período "
-        "hasta que se cancele. Exige `Idempotency-Key`. Tarjetas de prueba: las mismas que la compra de puntos."
+        "Se renueva solo al final de cada período hasta que se cancele. Exige `Idempotency-Key`. Con Mercado Pago "
+        "(ADR-012) pide `payer_email` y responde 202 con `checkout_url`, donde se autoriza la suscripción de MP; "
+        "Premium se activa cuando MP la confirma. Con la pasarela simulada cobra `card_number` (las mismas "
+        "tarjetas de prueba que la compra de puntos) y responde 201 con la suscripción activa."
     ),
     responses={
         **ERRORS,
+        status.HTTP_202_ACCEPTED: {"model": CheckoutOut, "description": "Mercado Pago: autorizar en `checkout_url`"},
         status.HTTP_400_BAD_REQUEST: {"description": "Falta Idempotency-Key"},
         status.HTTP_402_PAYMENT_REQUIRED: {"description": "Pago rechazado: no se activó (`reason`)"},
         status.HTTP_409_CONFLICT: {"description": "Ya tiene Premium (`already_premium`), o el alta sigue en curso"},
@@ -62,8 +67,28 @@ async def list_plans(_: CurrentUser) -> PremiumPlansOut:
     },
 )
 async def subscribe(
-    body: SubscribeIn, user_id: CurrentUser, idempotency_key: IdempotencyKey, sessions: Sessions, gateway: Gateway
-) -> SubscriptionOut:
+    body: SubscribeIn,
+    user_id: CurrentUser,
+    idempotency_key: IdempotencyKey,
+    sessions: Sessions,
+    gateway: Gateway,
+    mp: MercadoPagoClient,
+    response: Response,
+) -> SubscriptionOut | CheckoutOut:
+    if mp is not None:
+        if body.payer_email is None:
+            raise AppError(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "payer_email_required",
+                "Falta el mail de tu cuenta de Mercado Pago.",
+            )
+        payment, url = await premium.subscribe_checkout(
+            sessions, mp, user_id=user_id, idempotency_key=idempotency_key, plan=body.plan, payer_email=body.payer_email
+        )
+        response.status_code = status.HTTP_202_ACCEPTED
+        return CheckoutOut(payment_id=payment.id, status=payment.status, checkout_url=url)
+    if body.card_number is None:
+        raise AppError(status.HTTP_422_UNPROCESSABLE_CONTENT, "card_number_required", "Falta el número de tarjeta.")
     subscription = await premium.subscribe(
         sessions,
         gateway,
@@ -89,10 +114,14 @@ async def my_subscription(user_id: CurrentUser, session: Session) -> MySubscript
     response_model=SubscriptionOut,
     summary="Cancelar Premium",
     description="No se renueva más; Premium sigue hasta `current_period_end`, que ya está pago. Sin reembolso.",
-    responses={**ERRORS, status.HTTP_404_NOT_FOUND: {"description": "No tiene Premium (`not_premium`)"}},
+    responses={
+        **ERRORS,
+        status.HTTP_404_NOT_FOUND: {"description": "No tiene Premium (`not_premium`)"},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {"description": "Mercado Pago no canceló la suscripción: no se canceló"},
+    },
 )
-async def cancel(user_id: CurrentUser, session: Session) -> SubscriptionOut:
-    return SubscriptionOut.model_validate(await premium.cancel(session, user_id))
+async def cancel(user_id: CurrentUser, session: Session, mp: MercadoPagoClient) -> SubscriptionOut:
+    return SubscriptionOut.model_validate(await premium.cancel(session, user_id, mp))
 
 
 @router.get(

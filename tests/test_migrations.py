@@ -70,9 +70,21 @@ async def execute(*statements: str) -> None:
         await engine.dispose()
 
 
+async def truncate_all() -> None:
+    engine = create_async_engine(async_database_url(DATABASE_URL))
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text(f"TRUNCATE {', '.join(TABLES)} CASCADE"))
+    finally:
+        await engine.dispose()
+
+
 @pytest.fixture(scope="module", autouse=True)
 def migrated_database():
     config = alembic_config()
+    # Lo que dejaron los tests anteriores (pagos de Premium...) no entra en las restricciones de las migraciones viejas
+    if TABLES <= run(table_names()):
+        run(truncate_all())
     command.downgrade(config, "base")
     command.upgrade(config, "head")
     yield config

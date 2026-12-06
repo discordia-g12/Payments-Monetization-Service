@@ -13,8 +13,10 @@ from app.core.errors import AppError
 from app.models import Payment, PointTransaction
 from app.repositories import outbox, wallets
 from app.services import payment_saga
-from app.services.catalog import get_package
+from app.services.catalog import PointPackage, get_package
+from app.services.mercadopago import CHECKOUT_METHOD, MercadoPago, MercadoPagoError
 from app.services.payment_gateway import PaymentGateway
+from app.services.payment_saga import PENDING_TIMEOUT
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,13 @@ async def credit_points(session: AsyncSession, payment: Payment, reference: str)
     )
 
 
+def _package(package_id: str) -> PointPackage:
+    package = get_package(package_id)
+    if package is None:
+        raise AppError(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown_package", f"No existe el paquete {package_id}.")
+    return package
+
+
 async def purchase_points(
     sessions: payment_saga.SessionFactory,
     gateway: PaymentGateway,
@@ -65,10 +74,7 @@ async def purchase_points(
     card_number: str,
 ) -> PurchaseOutcome:
     """Compra un paquete (CA 1 y CA 2). Lanza AppError con lo que ve el cliente si no se acreditó."""
-    package = get_package(package_id)
-    if package is None:
-        raise AppError(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown_package", f"No existe el paquete {package_id}.")
-
+    package = _package(package_id)
     payment = await payment_saga.pay(
         sessions,
         gateway,
@@ -83,6 +89,40 @@ async def purchase_points(
     )
     async with sessions() as session:
         return PurchaseOutcome(payment, await wallets.get_balance(session, user_id))
+
+
+async def purchase_checkout(
+    sessions: payment_saga.SessionFactory, mp: MercadoPago, *, user_id: str, idempotency_key: str, package_id: str
+) -> tuple[Payment, str | None]:
+    """
+    Compra con Mercado Pago (ADR-012): deja el pago pendiente y devuelve la URL del checkout (None si ese pago ya
+    se cerró). Los puntos se acreditan cuando MP confirma el cobro (app/services/checkout.py).
+    """
+    package = _package(package_id)
+    payment = await payment_saga.open_checkout(
+        sessions,
+        user_id=user_id,
+        idempotency_key=idempotency_key,
+        kind="points",
+        product_id=package.id,
+        price_cents=package.price_cents,
+        currency=package.currency,
+        points=package.points,
+        payment_method=CHECKOUT_METHOD,
+    )
+    if payment.status != "pending":
+        return payment, None
+    try:
+        # Un reintento con la misma clave pide otra preferencia para el mismo pago (las dos llevan su id)
+        url = await mp.create_preference(
+            payment_id=payment.id,
+            title=f"{package.points} puntos de Discordia",
+            price_cents=package.price_cents,
+            expires_at=payment.created_at + PENDING_TIMEOUT,
+        )
+    except MercadoPagoError:
+        raise payment_saga.gateway_unavailable() from None
+    return payment, url
 
 
 # ── Saldo e historial (CA 3) ──
