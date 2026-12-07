@@ -1,7 +1,7 @@
 # Payments-Monetization-Service
 
-Servicio de monetización de Discordia: billetera de puntos, compra de paquetes (con pasarela simulada), plan
-Premium y boosts de servidor con sus niveles. Cómo encaja con el resto:
+Servicio de monetización de Discordia: billetera de puntos, compra de paquetes (con Mercado Pago o la pasarela
+simulada), plan Premium y boosts de servidor con sus niveles. Cómo encaja con el resto:
 [arquitectura del sistema](https://github.com/discordia-g12/discordia-orchestrator/blob/develop/docs/ARQUITECTURA.md).
 
 ## Stack
@@ -84,6 +84,12 @@ El servicio no lee `.env`: las variables van exportadas o en el compose.
 | `RABBITMQ_EXCHANGE` | `payments.events` | Exchange (topic) donde publica |
 | `OUTBOX_POLL_INTERVAL_SECONDS` | `2.0` | Cada cuánto busca eventos pendientes |
 | `OUTBOX_BATCH_SIZE` | `50` | Eventos por tanda |
+| `PAYMENT_GATEWAY` | `simulated` | `simulated` (tarjetas de prueba, ADR-004) o `mercadopago` (ADR-012). El compose del orquestador usa `mercadopago` |
+| `MP_ACCESS_TOKEN` | — | Access Token del vendedor de prueba de Mercado Pago. Sin él, comprar con `mercadopago` responde `503` |
+| `MP_WEBHOOK_SECRET` | — | Clave secreta de Webhooks del panel de MP. Sin ella, todo webhook responde `401` |
+| `MP_ARS_PER_USD` | `1000` | Cotización para cobrar en ARS el catálogo en USD |
+| `PUBLIC_API_URL` | — | URL pública de Kong, para la `notification_url` de las preferencias. Sin ella, solo llegan los webhooks del panel |
+| `WEB_APP_URL` | `http://localhost:5173` | Adonde vuelve el comprador desde MP (`/?payment=<id>`) |
 | `ENVIRONMENT`, `SERVICE_NAME` | `development`, `payments-service` | Definidas en `app/core/config.py`; hoy no se usan |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | `postgres`, `postgres`, `payments_db` | Solo el `docker-compose.yml` de este repo (base de desarrollo) |
 
@@ -132,8 +138,13 @@ Las rutas de `/api/v1` necesitan el header `X-User-Id`, que en el sistema comple
 (sin él, `401`). Los errores son `application/problem+json`, con un `code` estable en los de negocio y
 validación.
 
-Tarjetas de prueba: `4242 4242 4242 4242` (aprobada), `4000 0000 0000 0002` (`card_declined`) y
-`4000 0000 0000 9995` (`insufficient_funds`). Cualquier otra se rechaza. Con el compose de este repo:
+Con `PAYMENT_GATEWAY=mercadopago` (ADR-012) comprar responde `202` con `checkout_url` y el resultado se consulta
+en `GET /api/v1/payments/{payment_id}`; Premium pide `payer_email` en vez de `card_number`. El webhook es
+`POST /api/v1/payments/webhooks/mercadopago`. Los tests no llaman a MP (`httpx.MockTransport`).
+
+Con la pasarela simulada (el default), tarjetas de prueba: `4242 4242 4242 4242` (aprobada), `4000 0000 0000
+0002` (`card_declined`) y `4000 0000 0000 9995` (`insufficient_funds`). Cualquier otra se rechaza. Con el compose
+de este repo:
 
 ```bash
 curl -s -X POST localhost:8003/api/v1/points/purchases \
@@ -194,3 +205,4 @@ la imagen migra al arrancar y, si no queda sana, se vuelve a la anterior.
 | [009](docs/ADR-009-saga-de-compra-de-puntos.md) | Saga de compra y conciliación (reemplazado por 010) |
 | [010](docs/ADR-010-saga-de-pago-unificada.md) | Una sola saga de pago para todo lo que se cobra |
 | [011](docs/ADR-011-plan-premium.md) | Plan Premium: suscripción, renovación y beneficios |
+| [012](docs/ADR-012-mercadopago.md) | Mercado Pago: Checkout Pro para puntos y suscripciones para Premium |

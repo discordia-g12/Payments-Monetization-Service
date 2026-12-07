@@ -16,16 +16,20 @@ El cobro (paso 2) es externo: no entra en la transacción de la base. Por eso:
 
 Cada tipo de pago aporta solo su efecto (`_effect`); el cobro, la compensación y la conciliación son los mismos.
 Si el efecto lanza (p. ej. la suscripción ya no se puede renovar), el cobro se devuelve.
+
+Con Mercado Pago (ADR-012) el paso 2 lo hace el comprador en MP: open_checkout() deja el paso 1 y el cobro llega
+después (webhook, consulta o conciliación, app/services/checkout.py) a apply_charge(), que es el paso 3 con la
+misma compensación.
 """
 
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 
 from fastapi import status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -42,6 +46,14 @@ Effect = Callable[[AsyncSession, Payment, str], Awaitable[None]]
 
 # Un pago pendiente más viejo que esto se concilia: ningún cobro tarda tanto (la pasarela corta antes)
 RECONCILE_AFTER = timedelta(minutes=5)
+# Con Mercado Pago: lo que tiene el comprador para pagar. Después vence la preferencia y el pago queda `failed`
+PENDING_TIMEOUT = timedelta(hours=1)
+
+
+class Refunder(Protocol):
+    """Lo único que necesita la compensación: la pasarela simulada o Mercado Pago."""
+
+    async def refund(self, reference: str) -> None: ...
 
 
 def _effect(kind: str) -> Effect:
@@ -198,9 +210,7 @@ def _mark_refunded(session: AsyncSession, payment: Payment, reference: str) -> N
     )
 
 
-async def _compensate(
-    sessions: SessionFactory, gateway: PaymentGateway, payment_id: uuid.UUID, reference: str
-) -> Payment:
+async def _compensate(sessions: SessionFactory, gateway: Refunder, payment_id: uuid.UUID, reference: str) -> Payment:
     """
     Compensación: el cobro `reference` salió pero el pago no quedó `completed`. Con el pago bloqueado:
     - `completed`: el paso 3 sí se guardó (falló solo la confirmación del commit). No se devuelve nada.
@@ -228,7 +238,7 @@ async def _compensate(
 
 
 async def _apply_or_compensate(
-    sessions: SessionFactory, gateway: PaymentGateway, payment_id: uuid.UUID, reference: str
+    sessions: SessionFactory, gateway: Refunder, payment_id: uuid.UUID, reference: str
 ) -> Payment:
     """El cobro `reference` salió: aplica el pago y, si no queda `completed`, lo compensa."""
     try:
@@ -243,16 +253,20 @@ async def _apply_or_compensate(
 # ── API de la saga ──
 
 
+def gateway_unavailable() -> AppError:
+    return AppError(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "payment_gateway_unavailable",
+        "No pudimos procesar el pago. No se cobró nada; probá de nuevo en un rato.",
+    )
+
+
 async def save_card(gateway: PaymentGateway, card_number: str) -> str:
     """El token de la tarjeta (`payment_method`), para pay(). La tarjeta no se guarda."""
     try:
         return await gateway.tokenize(card_number)
     except PaymentGatewayError:
-        raise AppError(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            "payment_gateway_unavailable",
-            "No pudimos procesar la tarjeta. No se cobró nada; probá de nuevo en un rato.",
-        ) from None
+        raise gateway_unavailable() from None
 
 
 async def pay(
@@ -288,12 +302,7 @@ async def pay(
     )
     if not created:
         # Reintento con la misma Idempotency-Key: la misma respuesta que la primera vez, sin cobrar de nuevo
-        if (payment.kind, payment.product_id) != (kind, product_id):
-            raise AppError(
-                status.HTTP_422_UNPROCESSABLE_CONTENT,
-                "idempotency_key_reused",
-                "Esa Idempotency-Key ya se usó para otra compra.",
-            )
+        _check_retry(payment, kind, product_id)
         return _settled(payment)
 
     try:
@@ -309,6 +318,63 @@ async def pay(
         return _settled(await _fail(sessions, payment.id, charge.decline_reason or "card_declined"))
 
     return _settled(await _apply_or_compensate(sessions, gateway, payment.id, charge.reference))
+
+
+def _check_retry(payment: Payment, kind: str, product_id: str) -> None:
+    if (payment.kind, payment.product_id) != (kind, product_id):
+        raise AppError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "idempotency_key_reused",
+            "Esa Idempotency-Key ya se usó para otra compra.",
+        )
+
+
+# ── Con Mercado Pago (ADR-012): el cobro llega después ──
+
+
+def is_mercadopago(payment_method: str | None) -> bool:
+    return bool(payment_method) and payment_method.startswith("mp_")
+
+
+async def open_checkout(
+    sessions: SessionFactory, *, user_id: str, idempotency_key: str, kind: str, product_id: str, **details: Any
+) -> Payment:
+    """Paso 1: el pago `pending` (o el que ya tenía esa Idempotency-Key). El cobro lo hace el comprador en MP."""
+    payment, created = await _start(
+        sessions, user_id, idempotency_key, {"kind": kind, "product_id": product_id, **details}
+    )
+    if not created:
+        _check_retry(payment, kind, product_id)
+    return payment
+
+
+async def apply_charge(sessions: SessionFactory, gateway: Refunder, payment_id: uuid.UUID, reference: str) -> Payment:
+    """Paso 3 de un cobro que MP ya aprobó: lo aplica y, si no puede, lo devuelve. Repetido no hace nada."""
+    return await _apply_or_compensate(sessions, gateway, payment_id, reference)
+
+
+async def fail(sessions: SessionFactory, payment_id: uuid.UUID, reason: str) -> Payment:
+    """MP lo rechazó (o nunca se pagó): `failed` si seguía pendiente."""
+    return await _fail(sessions, payment_id, reason[:64])
+
+
+async def mark_refunded(sessions: SessionFactory, payment_id: uuid.UUID, reference: str) -> None:
+    """MP lo devolvió (o hubo un contracargo) antes de que se aplicara."""
+    async with sessions() as session:
+        payment = await _lock(session, payment_id)
+        if payment.status == "pending":
+            _mark_refunded(session, payment, reference)
+            await session.commit()
+
+
+async def record_charge(
+    sessions: SessionFactory, gateway: Refunder, *, user_id: str, idempotency_key: str, reference: str, **details: Any
+) -> Payment:
+    """Un cobro que MP hizo solo (la renovación de Premium): registra el pago y lo aplica. Repetido no hace nada."""
+    payment, _ = await _start(sessions, user_id, idempotency_key, details)
+    if payment.status != "pending":
+        return payment
+    return await apply_charge(sessions, gateway, payment.id, reference)
 
 
 async def reconcile_pending_payments(
@@ -330,7 +396,12 @@ async def reconcile_pending_payments(
             (
                 await session.execute(
                     select(Payment.id)
-                    .where(Payment.status == "pending", Payment.updated_at < cutoff)
+                    .where(
+                        Payment.status == "pending",
+                        Payment.updated_at < cutoff,
+                        # Los de Mercado Pago los concilia checkout.reconcile: esta pasarela no los conoce
+                        or_(Payment.payment_method.is_(None), ~Payment.payment_method.startswith("mp_")),
+                    )
                     .order_by(Payment.updated_at)
                     .limit(limit)
                 )

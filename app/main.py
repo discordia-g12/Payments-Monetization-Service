@@ -7,11 +7,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Response, status
 from sqlalchemy import text
 
-from app.api.deps import get_payment_gateway
-from app.api.v1 import boosts, points, premium
+from app.api.deps import get_mercadopago, get_payment_gateway
+from app.api.v1 import boosts, payments, points, premium
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.db.session import DatabaseNotConfiguredError, get_engine, get_sessionmaker
+from app.services import checkout
 from app.services.payment_saga import reconcile_pending_payments
 from app.services.premium import expire_ended_subscriptions, renew_due_subscriptions
 
@@ -24,11 +25,12 @@ RECONCILE_INTERVAL_SECONDS = 60
 
 async def background_jobs_forever() -> None:
     """
-    Cada minuto, en el proceso de la API: conciliación de pagos a medias (ADR-010), renovación de Premium y
-    vencimiento de las suscripciones terminadas (ADR-011). Cada job falla por su cuenta.
+    Cada minuto, en el proceso de la API: conciliación de pagos a medias (ADR-010; los de Mercado Pago, ADR-012),
+    renovación de Premium y vencimiento de las suscripciones terminadas (ADR-011). Cada job falla por su cuenta.
     """
     jobs = {
         "pagos conciliados": lambda: reconcile_pending_payments(get_sessionmaker(), get_payment_gateway()),
+        "pagos de Mercado Pago conciliados": _reconcile_mercadopago,
         "suscripciones renovadas": lambda: renew_due_subscriptions(get_sessionmaker(), get_payment_gateway()),
         "suscripciones vencidas": lambda: expire_ended_subscriptions(get_sessionmaker()),
     }
@@ -40,6 +42,11 @@ async def background_jobs_forever() -> None:
                     logger.info("%s: %s", name, count)
             except Exception:
                 logger.exception("Falló el job de %s; se reintenta en %ss", name, RECONCILE_INTERVAL_SECONDS)
+
+
+async def _reconcile_mercadopago() -> int:
+    mp = get_mercadopago()
+    return await checkout.reconcile(get_sessionmaker(), mp) if mp else 0
 
 
 @asynccontextmanager
@@ -62,6 +69,7 @@ register_error_handlers(app)
 app.include_router(points.router)
 app.include_router(boosts.router)
 app.include_router(premium.router)
+app.include_router(payments.router)
 
 
 @app.get("/")

@@ -5,6 +5,10 @@ acá están los efectos de cada cobro (`activate`, `renew`) y los jobs que corre
 Premium vale mientras `current_period_end` no pasó, sea cual sea el estado: cancelar no lo corta, solo evita la
 próxima renovación. Los demás servicios se enteran por `premium.activated` y `premium.renewed`, que llevan
 `premium_until` (ADR-011).
+
+Con Mercado Pago (ADR-012) el alta es una suscripción de MP: MP cobra cada mes y avisa por webhook. El alta se
+aplica cuando la suscripción queda `authorized` y cada cobro siguiente es una renovación; renew_due_subscriptions
+no las toca.
 """
 
 import logging
@@ -21,6 +25,7 @@ from app.models.subscription import LIVE_STATUSES
 from app.repositories import outbox
 from app.services import payment_saga
 from app.services.catalog import PREMIUM_PLANS, PremiumPlan
+from app.services.mercadopago import PREAPPROVAL_PREFIX, MercadoPago, MercadoPagoError, payment_id_from
 from app.services.payment_gateway import PaymentGateway
 
 logger = logging.getLogger("payments.premium")
@@ -118,6 +123,23 @@ async def subscribe(
 ) -> Subscription:
     """Alta de Premium: cobra el primer período. Lanza AppError con lo que ve el cliente si no se activó."""
     premium_plan = PREMIUM_PLANS[plan]
+    await _ensure_can_subscribe(sessions, user_id, idempotency_key)
+    payment = await payment_saga.pay(
+        sessions,
+        gateway,
+        user_id=user_id,
+        idempotency_key=idempotency_key,
+        payment_method=await payment_saga.save_card(gateway, card_number),
+        kind="premium",
+        product_id=premium_plan.id,
+        price_cents=premium_plan.price_cents,
+        currency=premium_plan.currency,
+    )
+    async with sessions() as session:
+        return await session.get_one(Subscription, payment.subscription_id)
+
+
+async def _ensure_can_subscribe(sessions: payment_saga.SessionFactory, user_id: str, idempotency_key: str) -> None:
     async with sessions() as session:
         # Un reintento con la misma clave lo responde la saga (aunque ya tenga la suscripción que creó)
         retry = await session.scalar(
@@ -136,31 +158,145 @@ async def subscribe(
                 premium_until=current.current_period_end.isoformat(),
             )
 
-    payment = await payment_saga.pay(
+
+# ── Con Mercado Pago (ADR-012) ──
+
+
+def _months(plan: PremiumPlan) -> int:
+    return 12 if plan.plan == "yearly" else 1
+
+
+async def subscribe_checkout(
+    sessions: payment_saga.SessionFactory,
+    mp: MercadoPago,
+    *,
+    user_id: str,
+    idempotency_key: str,
+    plan: str,
+    payer_email: str,
+) -> tuple[Payment, str | None]:
+    """
+    Alta con una suscripción de MP: deja el pago del alta pendiente y devuelve la URL para autorizarla (None si
+    ese pago ya se cerró). Premium se activa cuando MP avisa que quedó `authorized` (apply_preapproval).
+    """
+    premium_plan = PREMIUM_PLANS[plan]
+    await _ensure_can_subscribe(sessions, user_id, idempotency_key)
+    payment = await payment_saga.open_checkout(
         sessions,
-        gateway,
         user_id=user_id,
         idempotency_key=idempotency_key,
-        payment_method=await payment_saga.save_card(gateway, card_number),
         kind="premium",
         product_id=premium_plan.id,
         price_cents=premium_plan.price_cents,
         currency=premium_plan.currency,
     )
+    if payment.status != "pending":
+        return payment, None
+    try:
+        if payment.payment_method:
+            # Reintento: la suscripción de MP ya existe
+            preapproval = await mp.get_preapproval(payment.payment_method.removeprefix(PREAPPROVAL_PREFIX))
+        else:
+            preapproval = await mp.create_preapproval(
+                payment_id=payment.id,
+                reason=f"Discordia Premium ({'anual' if premium_plan.plan == 'yearly' else 'mensual'})",
+                price_cents=premium_plan.price_cents,
+                months=_months(premium_plan),
+                payer_email=payer_email,
+            )
+            async with sessions() as session:
+                await session.execute(
+                    update(Payment)
+                    .where(Payment.id == payment.id)
+                    .values(payment_method=f"{PREAPPROVAL_PREFIX}{preapproval['id']}")
+                )
+                await session.commit()
+    except MercadoPagoError:
+        raise payment_saga.gateway_unavailable() from None
+    return payment, preapproval["init_point"]
+
+
+async def apply_preapproval(sessions: payment_saga.SessionFactory, mp: MercadoPago, preapproval: dict) -> None:
+    """
+    Estado de la suscripción de MP (GET /preapproval/{id}). `authorized`: aplica el alta. `cancelled`: si el alta
+    no se aplicó, falla; si ya está activa (la cancelaron desde MP), deja de renovarse.
+    """
+    payment_id = payment_id_from(preapproval.get("external_reference"))
+    if payment_id is None:
+        return
+    reference = f"{PREAPPROVAL_PREFIX}{preapproval['id']}"
     async with sessions() as session:
-        return await session.get_one(Subscription, payment.subscription_id)
+        payment = await session.get(Payment, payment_id)
+    if payment is None or payment.kind != "premium" or payment.payment_method != reference:
+        return
+    if preapproval.get("status") == "authorized":
+        await payment_saga.apply_charge(sessions, mp, payment_id, reference)
+    elif preapproval.get("status") == "cancelled":
+        if (await payment_saga.fail(sessions, payment_id, "preapproval_cancelled")).status == "completed":
+            async with sessions() as session:
+                await session.execute(
+                    update(Subscription)
+                    .where(Subscription.payment_method == reference, Subscription.status == "active")
+                    .values(status="canceled", cancel_at_period_end=True, canceled_at=datetime.now(UTC))
+                )
+                await session.commit()
 
 
-async def cancel(session: AsyncSession, user_id: str) -> Subscription:
+async def apply_authorized_payment(
+    sessions: payment_saga.SessionFactory, mp: MercadoPago, authorized: dict, *, now: datetime | None = None
+) -> None:
+    """
+    Un cobro de la suscripción de MP (GET /authorized_payments/{id}). Aprobado → renueva un período, con el id del
+    cobro como Idempotency-Key (el mismo webhook dos veces no renueva dos veces).
+    """
+    charge = authorized.get("payment") or {}
+    if charge.get("status") != "approved" or not charge.get("id"):
+        return
+    method = f"{PREAPPROVAL_PREFIX}{authorized.get('preapproval_id')}"
+    async with sessions() as session:
+        subscription = await session.scalar(
+            select(Subscription).where(Subscription.payment_method == method, Subscription.status == "active")
+        )
+    # Sin activa: el alta todavía no se aplicó (lo hace apply_preapproval) o ya no se renueva
+    if subscription is None:
+        return
+    plan = PREMIUM_PLANS[subscription.plan]
+    # shortcut: el primer cobro de MP es el del alta y llega con el período recién empezado, así que se renueva
+    # solo en la segunda mitad. Si MP cobra con más de medio período de atraso, ese cobro no renueva.
+    if subscription.current_period_end - (now or datetime.now(UTC)) > plan.period / 2:
+        return
+    await payment_saga.record_charge(
+        sessions,
+        mp,
+        user_id=subscription.user_id,
+        idempotency_key=f"mp_payment:{charge['id']}",
+        reference=str(charge["id"]),
+        kind="premium_renewal",
+        product_id=plan.id,
+        price_cents=plan.price_cents,
+        currency=plan.currency,
+        payment_method=method,
+        subscription_id=subscription.id,
+    )
+
+
+async def cancel(session: AsyncSession, user_id: str, mp: MercadoPago | None = None) -> Subscription:
     """
     Cancela la renovación (CA 1): Premium sigue hasta el fin del período ya pago. Cancelar dos veces responde lo
-    mismo.
+    mismo. Si la cobra MP, se cancela también allá (si MP no responde, no se cancela nada: 503).
     """
     async with session.begin():
         subscription = await _live(session, user_id, lock=True)
         if subscription is None or subscription.current_period_end <= datetime.now(UTC):
             raise AppError(status.HTTP_404_NOT_FOUND, "not_premium", "No tenés una suscripción Premium activa.")
         if subscription.status != "canceled":
+            if subscription.payment_method.startswith(PREAPPROVAL_PREFIX):
+                if mp is None:
+                    raise payment_saga.gateway_unavailable()
+                try:
+                    await mp.cancel_preapproval(subscription.payment_method.removeprefix(PREAPPROVAL_PREFIX))
+                except MercadoPagoError:
+                    raise payment_saga.gateway_unavailable() from None
             subscription.status = "canceled"
             subscription.cancel_at_period_end = True
             subscription.canceled_at = datetime.now(UTC)
@@ -192,7 +328,12 @@ async def renew_due_subscriptions(
             (
                 await session.execute(
                     select(Subscription)
-                    .where(Subscription.status == "active", Subscription.current_period_end <= cutoff)
+                    .where(
+                        Subscription.status == "active",
+                        Subscription.current_period_end <= cutoff,
+                        # Las de Mercado Pago las cobra MP (apply_authorized_payment)
+                        ~Subscription.payment_method.startswith(PREAPPROVAL_PREFIX),
+                    )
                     .order_by(Subscription.current_period_end)
                     .limit(limit)
                 )
