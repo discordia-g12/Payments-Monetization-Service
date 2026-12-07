@@ -3,6 +3,8 @@
 - **Estado:** Aceptado
 - **Fecha:** 06/12/2026
 - **Reemplaza en parte a:** [ADR-004](ADR-004-pasarela-de-pago-simulada.md) (la simulada queda para los tests)
+- **Decisión general:** [ADR 0018 del orquestador](https://github.com/discordia-g12/discordia-orchestrator/blob/develop/docs/adr/0018-pagos-con-mercado-pago.md)
+  (flujo entre servicios, ruta pública en Kong y clientes). Acá, lo interno de Payments
 
 ## Contexto
 

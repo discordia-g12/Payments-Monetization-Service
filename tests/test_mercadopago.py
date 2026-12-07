@@ -414,3 +414,18 @@ async def test_un_cobro_de_la_suscripcion_que_llega_como_payment_no_se_devuelve(
 
     assert fake_mp.refunds == []
     assert fake_mp.cancelled == []
+
+
+@pytest.mark.parametrize(
+    ("web_app_url", "auto_return"), [("https://web.test", "approved"), ("http://localhost:5173", None)]
+)
+async def test_auto_return_solo_con_una_vuelta_https(fake_mp, web_app_url, auto_return):
+    mp = MercadoPago(
+        "TEST-token",
+        ars_per_usd=1000,
+        notification_url=None,
+        web_app_url=web_app_url,
+        transport=httpx.MockTransport(fake_mp.handler),
+    )
+    await mp.create_preference(payment_id="p1", title="Puntos", price_cents=100, expires_at=datetime.now(UTC))
+    assert fake_mp.preferences[0].get("auto_return") == auto_return

@@ -96,11 +96,13 @@ class MercadoPago:
             ],
             "external_reference": str(payment_id),
             "back_urls": {"success": back, "failure": back, "pending": back},
-            "auto_return": "approved",
             # Después de esto la conciliación da el pago por fallido: que MP tampoco lo deje pagar
             "expires": True,
             "expiration_date_to": expires_at.isoformat(timespec="milliseconds"),
         }
+        # MP rechaza auto_return si la vuelta no es https (en local el comprador vuelve con el botón del checkout)
+        if back.startswith("https://"):
+            body["auto_return"] = "approved"
         if self._notification_url:
             body["notification_url"] = self._notification_url
         return (await self._request("POST", "/checkout/preferences", json=body))["init_point"]
