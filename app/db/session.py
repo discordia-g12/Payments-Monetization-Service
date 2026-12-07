@@ -35,8 +35,8 @@ def get_sessionmaker() -> async_sessionmaker[AsyncSession]:
 
 def get_session_factory() -> async_sessionmaker[AsyncSession]:
     """
-    Dependencia de FastAPI para lo que necesita varias transacciones en un mismo pedido (la saga de compra,
-    ADR-001 §2.11): cada paso abre la suya.
+    Dependencia de FastAPI para lo que necesita varias transacciones en un mismo pedido (la saga de pago,
+    ADR-010): cada paso abre la suya.
     """
     return get_sessionmaker()
 

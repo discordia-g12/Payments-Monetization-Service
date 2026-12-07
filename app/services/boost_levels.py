@@ -1,4 +1,4 @@
-"""Costo de un boost, niveles de servidor y sus beneficios (ADR-001 §2.6, §2.7, §2.10)."""
+"""Costo de un boost, niveles de servidor y sus beneficios (ADR-005, ADR-008)."""
 
 from dataclasses import dataclass
 
@@ -19,7 +19,7 @@ class Benefit:
 
 
 # Lo que desbloquea cada nivel (la consigna). Los de un nivel se suman a los de los anteriores. Quién aplica cada
-# uno: ADR-001 §2.10
+# uno: ADR-008
 LEVEL_BENEFITS: dict[int, tuple[Benefit, ...]] = {
     1: (
         Benefit("emoji_slots_20", "+20 emojis", "20 lugares más para emojis personalizados del servidor."),

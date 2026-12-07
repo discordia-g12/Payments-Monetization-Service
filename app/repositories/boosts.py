@@ -1,4 +1,4 @@
-"""Boosts y contador por servidor (ADR-001 §2.3, §2.7)."""
+"""Boosts y contador por servidor (ADR-002, ADR-005)."""
 
 import uuid
 
@@ -12,7 +12,7 @@ from app.models import ServerBoost, ServerBoostCounter
 async def lock_counter(session: AsyncSession, server_id: str) -> ServerBoostCounter:
     """
     El contador del servidor, bloqueado (`SELECT ... FOR UPDATE`); lo crea en 0 si no existía. Se bloquea
-    DESPUÉS de la billetera (orden fijo, ADR-001 §2.3): así dos boosts simultáneos del mismo servidor se
+    DESPUÉS de la billetera (orden fijo, ADR-002): así dos boosts simultáneos del mismo servidor se
     ordenan y el que cruza un umbral se detecta una sola vez.
     """
     await session.execute(

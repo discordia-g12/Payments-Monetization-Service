@@ -1,5 +1,5 @@
 """
-Historia: Usar puntos para boostear un servidor (ADR-001 §2.3, §2.7, §2.9). Contra PostgreSQL.
+Historia: Usar puntos para boostear un servidor (ADR-002, ADR-005, ADR-007). Contra PostgreSQL.
 
 Un boost cuesta 500 puntos. Niveles: 1 con 5 boosts, 2 con 15, 3 con 30.
 """
@@ -260,7 +260,7 @@ async def test_retirar_un_boost_que_no_existe(client, as_user):
     assert response.status_code == 404
 
 
-# ── Membresía (ADR-001 §2.9) ──
+# ── Membresía (ADR-007) ──
 
 
 async def test_un_no_miembro_no_puede_boostear(client, as_user, db_session, members, give_points):

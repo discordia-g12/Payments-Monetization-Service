@@ -1,4 +1,4 @@
-"""Historia: Ver beneficios de servidor boosteado (ADR-001 §2.7, §2.10). Contra PostgreSQL."""
+"""Historia: Ver beneficios de servidor boosteado (ADR-005, ADR-008). Contra PostgreSQL."""
 
 import uuid
 
