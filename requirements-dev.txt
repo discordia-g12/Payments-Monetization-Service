@@ -3,6 +3,7 @@
 # Test
 pytest==9.1.1
 pytest-asyncio==1.4.1.post1 # tests async contra PostgreSQL (misma versión que Auth)
+pytest-cov==7.1.0
 
 # Lint y SAST
 ruff==0.16.7
