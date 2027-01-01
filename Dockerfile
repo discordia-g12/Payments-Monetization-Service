@@ -3,7 +3,7 @@
 #   dev      + test, lint y SAST (requirements-dev.txt). La usan el compose de este repo y los tests en Docker
 #   runtime  la imagen que se despliega
 
-FROM python:3.12-slim AS base
+FROM python:3.15-slim AS base
 
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
